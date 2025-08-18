@@ -6,7 +6,7 @@ N = 1001
 def dist(p):
     return np.sqrt((p[1][0]-p[0][0])**2+(p[1][1]-p[0][1])**2)
 
-data = np.fromfile("locationData.bin", dtype = np.float64)
+data = np.fromfile("simData.bin", dtype = np.float64)
 
 timeline = data[:N*2*2].reshape(N,2,2)
 timeline2 = data[N*2*2:N*2*2+N]

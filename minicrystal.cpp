@@ -7,43 +7,21 @@
 #include <unordered_map>
 #include <fstream>
 #include <algorithm>
+#include "constants.h"
 using namespace std;
-
-
-constexpr double epsilon = 1.0;
-constexpr double m = 1.0;
-constexpr double a = 1.0;
-constexpr double dt = 0.001;
-constexpr double r0 = 1.0;
-constexpr double V0 = 0.0;
-constexpr int N = 2;
-constexpr double NaN = numeric_limits<double>::quiet_NaN();
 
 random_device rd;
 mt19937 gen(rd());
 uniform_real_distribution<double> distrib(-1.0,1.0);
 uniform_int_distribution<int> signDistrib(0,1);
 const double seedGenerator = distrib(gen);
-
-typedef struct{
-    double x;
-    double y;
-}Position;
-
-typedef struct{
-    double x;
-    double y;
-}Velocity;
-
-typedef struct{
-    double x;
-    double y;
-}Force;
+constexpr double NaN = numeric_limits<double>::quiet_NaN();
 
 // Hash function
 inline uint64_t hashKey(int cx, int cy){
     return (uint64_t(uint32_t(cx)) << 32) ^ uint64_t(uint32_t(cy)); // 4bytes corr to cx, then 4bytes corr to cy
 }
+
 double U(Position r1, Position r2){
     double d = sqrt((r2.x-r1.x)*(r2.x-r1.x)+(r2.y-r1.y)*(r2.y-r1.y));
     double dSoft = 0.01;
@@ -68,19 +46,19 @@ class Particle{
         Force f;
 
     public:
-        Particle(double xPos, double yPos): r({xPos,yPos}){
+        Particle(Position r): r(r){
             double randN = distrib(gen);
             double randSign = (signDistrib(gen)==0) ? -1.0 : 1.0;
             v.x = V0*randN; // Already has random sign
             v.y = V0*randSign*sqrt(1-randN*randN);
-            f = {0.0, 0.0};
+            f = Force{0,0};
         }
         Position    getPos(){return r;}
         Velocity    getVel(){return v;}
         Force       getFor(){return f;}
-        void        setPos(Position nextR){r = nextR;}
-        void        setVel(Velocity nextV){v = nextV;}
-        void        setFor(Force prevF){f = prevF;}
+        void        setPos(Position r){this->r = r;}
+        void        setVel(Velocity v){this->v = v;}
+        void        setFor(Force f){this->f = f;}
 };
 
 class ParticleCluster{
@@ -102,11 +80,14 @@ class ParticleCluster{
             int placed = 0;
             for (int i=0; i<=rootN && placed < N; i++){
                 for (int j=0; j<=rootN && placed < N; j++){
-                    particles.emplace_back(Particle(r0*i, r0*j));
+                    particles.emplace_back(Particle(Position{r0*i, r0*j}));
                     placed++;
                 }
             }
             updateGrid();
+            for (size_t i = 0; i < particles.size(); i++){
+                particles[i].setFor(calcForce(i));
+            }
         };
         void updateGrid(){
             grid.clear();
@@ -138,30 +119,27 @@ class ParticleCluster{
             }
             return indexBucket;
         }
-        vector<Force> calcForces(){
+        Force calcForce(int i){
             const size_t num = particles.size();
-            vector<Force> netForces(num,Force{0.0,0.0});
-            resetCache();
-            for(size_t i = 0; i < num; i++){
-                Position r = particles[i].getPos();
-                vector<int> indexBucket = findNeighbors(i);
-                for (int& j : indexBucket){
-                    if(i == j){
-                        continue;
-                    }
-                    if (!isnan(fCache[i][j].x)){
-                        netForces[i].x += fCache[i][j].x;
-                        netForces[i].y += fCache[i][j].y;
-                    } else {
-                        Force fij = F(r,particles[j].getPos());
-                        fCache[i][j] = fij;
-                        fCache[j][i] = Force{-fij.x,-fij.y};
-                        netForces[i].x += fij.x;
-                        netForces[i].y += fij.y;
-                    }
+            Force netF = Force{0.0,0.0};
+            Position r = particles[i].getPos();
+            vector<int> indexBucket = findNeighbors(i);
+            for (int& j : indexBucket){
+                if(i == j){
+                    continue;
+                }
+                if (!isnan(fCache[i][j].x)){
+                    netF.x += fCache[i][j].x;
+                    netF.y += fCache[i][j].y;
+                } else {
+                    Force fij = F(r,particles[j].getPos());
+                    fCache[i][j] = fij;
+                    fCache[j][i] = Force{-fij.x,-fij.y};
+                    netF.x += fij.x;
+                    netF.y += fij.y;
                 }
             }
-            return netForces;
+            return netF;
         }
         vector<Position> getPositions(){
             vector<Position> out;
@@ -191,17 +169,21 @@ class ParticleCluster{
             return E;
         }
         void timeStep(){
-            vector<Force> newForces = calcForces();
             for (size_t i = 0; i < particles.size(); i++){
                 Position r = particles[i].getPos();
                 Velocity v = particles[i].getVel();
                 Force oldF = particles[i].getFor();
-                Force newF = newForces[i];
                 particles[i].setPos(Position{
                     r.x + v.x*dt + 0.5*oldF.x*dt*dt/m,
                     r.y + v.y*dt + 0.5*oldF.y*dt*dt/m
                 });
-                updateGrid();
+            }
+            updateGrid();
+            resetCache();
+            for (size_t i = 0; i < particles.size(); i++){
+                Velocity v = particles[i].getVel();
+                Force oldF = particles[i].getFor();
+                Force newF = calcForce(i);
                 particles[i].setVel(Velocity{
                     v.x + (oldF.x+newF.x)*dt/(2*m),
                     v.y + (oldF.y+newF.y)*dt/(2*m)
@@ -212,8 +194,6 @@ class ParticleCluster{
 };
 
 int main(){
-    const int simSteps = 1000;
-    const int N = 2;
     ParticleCluster cluster(N);
     vector<Position> initialPositions = cluster.getPositions();
     vector<vector<Position>> particleLocations;
@@ -233,10 +213,14 @@ int main(){
     }
 
     // SAVE DATA FOR PLOTTING IN PYTHON
-    ofstream out("locationData.bin",ios::binary);
+    ofstream out("simData.bin",ios::binary);
+    out.write(reinterpret_cast<const char*>(&dt),sizeof(double));
+    out.write(reinterpret_cast<const char*>(&simSteps),sizeof(int));
     for(const auto& timeStep : particleLocations){
-        out.write(reinterpret_cast<const char*>(timeStep.data()),
-        timeStep.size()*sizeof(Position));
+        out.write(
+            reinterpret_cast<const char*>(timeStep.data()),
+            timeStep.size()*sizeof(Position)
+        );
     }
     for(const auto& timeStep : E){
         out.write(reinterpret_cast<const char*>(&timeStep), sizeof(double));
