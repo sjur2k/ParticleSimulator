@@ -38,6 +38,9 @@ Force F(Position r1, Position r2){
     double F = -12*epsilon/a*(pow(a/d,13)-pow(a/d,7));
     return Force{F*n[0],F*n[1]};
 }
+static inline int countHex(int r){
+    return 1+3*(r+1)*(r);
+}   
 
 class Particle{
     private:
@@ -69,26 +72,41 @@ class ParticleCluster{
         double cellSize = 1.5*r0;
         vector<vector<Force>> fCache;
     public:
-        ParticleCluster(int N){ // for now: square equidistant (r0) lattice
-            if (N<1){
-                throw invalid_argument("Particle number must be at least 1");
+        ParticleCluster(int numShells){ // for now: square equidistant (r0) lattice
+            if (numShells<1){
+                throw invalid_argument("Cannot have 0 particles");
             }
-            this->N = N;
+            N = countHex(numShells);
             fCache.assign(N, std::vector<Force>(N, {NaN, NaN}));
-            particles.reserve(N);
-            int rootN = int(floor(sqrt(N)));
-            int placed = 0;
-            for (int i=0; i<=rootN && placed < N; i++){
-                for (int j=0; j<=rootN && placed < N; j++){
-                    particles.emplace_back(Particle(Position{r0*i, r0*j}));
-                    placed++;
-                }
-            }
+            initHexConstellation(numShells);
             updateGrid();
             for (size_t i = 0; i < particles.size(); i++){
                 particles[i].setFor(calcForce(i));
             }
         };
+        static inline Position axialToCartesian(int q, int r){
+            return Position{
+                r0*(double(q)+0.5*double(r)),
+                r0*(sqrt(3.0)/2.0)*double(r)
+            };
+        }
+        void initHexConstellation(int numShells){
+            particles.emplace_back(Particle({0.0,0.0}));
+            if(N==1) return;
+            const int dq[6] = { 0, -1, -1,  0,  1, 1 };
+            const int dr[6] = { 1,  1,  0, -1, -1, 0 };
+            for (int shell = 1; shell < numShells; ++shell) {
+                int q = shell, r = 0;
+                for (int side = 0; side < 6; ++side) {
+                    for (int step = 0; step < shell; ++step) {
+                        particles.emplace_back(axialToCartesian(q, r));
+                        q += dq[side];
+                        r += dr[side];
+                    }
+                }
+            }
+        }
+
         void updateGrid(){
             grid.clear();
             for (int i = 0; i < particles.size(); i++){
@@ -109,8 +127,8 @@ class ParticleCluster{
             vector<int> indexBucket;
             int cx = int(std::floor(r.x / cellSize));
             int cy = int(std::floor(r.y / cellSize));
-            for (int dx = -1; dx <= 1; dx++){
-                for(int dy = -1; dy <= 1; dy++){
+            for (int dx = -2; dx <= 2; dx++){
+                for(int dy = -2; dy <= 2; dy++){
                     auto it = grid.find(hashKey(cx+dx,cy+dy));
                     if (it==grid.end()) continue;
                     const auto& subBucket = it->second;
@@ -194,12 +212,13 @@ class ParticleCluster{
 };
 
 int main(){
-    ParticleCluster cluster(N);
+    ParticleCluster cluster(numShells);
+    int N = countHex(numShells);
     vector<Position> initialPositions = cluster.getPositions();
     vector<vector<Position>> particleLocations;
     particleLocations.reserve(simSteps+1);
     particleLocations.emplace_back(initialPositions);
-    for (int i = 1; i <= simSteps; ++i) {
+    for (int i = 0; i < simSteps; ++i) {
         particleLocations.emplace_back();
         particleLocations.back().reserve(N);
     }
@@ -216,6 +235,7 @@ int main(){
     ofstream out("simData.bin",ios::binary);
     out.write(reinterpret_cast<const char*>(&dt),sizeof(double));
     out.write(reinterpret_cast<const char*>(&simSteps),sizeof(int));
+    out.write(reinterpret_cast<const char*>(&N),sizeof(int));
     for(const auto& timeStep : particleLocations){
         out.write(
             reinterpret_cast<const char*>(timeStep.data()),
